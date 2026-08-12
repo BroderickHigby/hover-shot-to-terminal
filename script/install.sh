@@ -15,3 +15,4 @@ INSTALLED_APP="$INSTALL_DIR/$APP_NAME.app"
 
 echo "Installed and launched $INSTALLED_APP"
 echo "Press Control-Option-S and approve the two macOS privacy prompts on first use."
+echo "If macOS asks you to add an app manually, select $INSTALL_DIR/$APP_NAME.app."

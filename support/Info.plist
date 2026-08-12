@@ -24,5 +24,7 @@
     <string>NSApplication</string>
     <key>NSHighResolutionCapable</key>
     <true/>
+    <key>NSScreenCaptureUsageDescription</key>
+    <string>HoverShot captures only the window under your pointer when you press its capture shortcut.</string>
 </dict>
 </plist>

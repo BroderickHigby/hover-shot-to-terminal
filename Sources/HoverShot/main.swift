@@ -20,6 +20,7 @@ private struct ClipboardPayload {
 
 private final class AppDelegate: NSObject, NSApplicationDelegate {
     private let accessibilityPromptedKey = "hasRequestedAccessibilityPermission"
+    private let screenCapturePromptedKey = "hasRequestedScreenCapturePermission"
     private var statusItem: NSStatusItem?
     private var hotKeyRef: EventHotKeyRef?
     private var hotKeyHandlerRef: EventHandlerRef?
@@ -66,6 +67,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func requestPermissionsFromMenu() {
         UserDefaults.standard.set(false, forKey: accessibilityPromptedKey)
+        UserDefaults.standard.set(false, forKey: screenCapturePromptedKey)
         if !ensureAccessibilityPermission() {
             flashStatus(success: false)
             return
@@ -200,9 +202,20 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func ensureScreenCapturePermission() -> Bool {
         if CGPreflightScreenCaptureAccess() {
+            UserDefaults.standard.set(false, forKey: screenCapturePromptedKey)
             return true
         }
-        return CGRequestScreenCaptureAccess()
+
+        guard !UserDefaults.standard.bool(forKey: screenCapturePromptedKey) else {
+            return false
+        }
+
+        UserDefaults.standard.set(true, forKey: screenCapturePromptedKey)
+        let granted = CGRequestScreenCaptureAccess()
+        if granted {
+            UserDefaults.standard.set(false, forKey: screenCapturePromptedKey)
+        }
+        return granted
     }
 
     private func ensureAccessibilityPermission() -> Bool {
