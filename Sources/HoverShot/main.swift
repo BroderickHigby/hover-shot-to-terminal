@@ -407,45 +407,72 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         app.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])
 
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-            guard
-                let current = NSRunningApplication(processIdentifier: terminalPID),
-                TerminalRecognition.matches(bundleIdentifier: current.bundleIdentifier),
-                NSWorkspace.shared.frontmostApplication?.processIdentifier == terminalPID
-            else {
+        waitForTerminalAndPaste(
+            intoPID: terminalPID,
+            payload: payload,
+            deadline: .now() + 5
+        )
+    }
+
+    private func waitForTerminalAndPaste(
+        intoPID terminalPID: pid_t,
+        payload: ClipboardPayload,
+        deadline: DispatchTime
+    ) {
+        guard
+            let current = NSRunningApplication(processIdentifier: terminalPID),
+            TerminalRecognition.matches(bundleIdentifier: current.bundleIdentifier)
+        else {
+            isCaptureInProgress = false
+            flashStatus(success: false)
+            showAlert(title: "Terminal unavailable", message: "The last-used terminal closed before HoverShot could paste the screenshot.")
+            return
+        }
+
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == terminalPID else {
+            if DispatchTime.now() < deadline {
+                current.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+                    self?.waitForTerminalAndPaste(intoPID: terminalPID, payload: payload, deadline: deadline)
+                }
+            } else {
                 self.isCaptureInProgress = false
                 self.flashStatus(success: false)
+                self.showAlert(
+                    title: "Could not activate Terminal",
+                    message: "The screenshot was saved in ~/Pictures/HoverShot, but macOS did not bring the last-used terminal to the front, so HoverShot could not paste it."
+                )
+            }
+            return
+        }
+
+        do {
+            let changeCount = try writeClipboard(payload)
+            let source = CGEventSource(stateID: .hidSystemState)
+            let keyDown = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: true)
+            let keyUp = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: false)
+            keyDown?.flags = .maskCommand
+            keyUp?.flags = .maskCommand
+            guard NSPasteboard.general.changeCount == changeCount else {
+                isCaptureInProgress = false
+                flashStatus(success: false)
                 return
             }
+            keyDown?.postToPid(terminalPID)
+            keyUp?.postToPid(terminalPID)
+            flashStatus(success: true)
 
-            do {
-                let changeCount = try self.writeClipboard(payload)
-                let source = CGEventSource(stateID: .hidSystemState)
-                let keyDown = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: true)
-                let keyUp = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: false)
-                keyDown?.flags = .maskCommand
-                keyUp?.flags = .maskCommand
-                guard NSPasteboard.general.changeCount == changeCount else {
-                    self.isCaptureInProgress = false
-                    self.flashStatus(success: false)
-                    return
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                let pasteboard = NSPasteboard.general
+                if pasteboard.changeCount == changeCount {
+                    pasteboard.clearContents()
                 }
-                keyDown?.postToPid(terminalPID)
-                keyUp?.postToPid(terminalPID)
-                self.flashStatus(success: true)
-
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-                    let pasteboard = NSPasteboard.general
-                    if pasteboard.changeCount == changeCount {
-                        pasteboard.clearContents()
-                    }
-                    self.isCaptureInProgress = false
-                }
-            } catch {
                 self.isCaptureInProgress = false
-                self.flashStatus(success: false)
-                self.showAlert(title: "HoverShot failed", message: error.localizedDescription)
             }
+        } catch {
+            isCaptureInProgress = false
+            flashStatus(success: false)
+            showAlert(title: "HoverShot failed", message: error.localizedDescription)
         }
     }
 
