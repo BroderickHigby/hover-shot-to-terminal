@@ -28,7 +28,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
     private var isCaptureInProgress = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        NSApp.setActivationPolicy(.accessory)
+        NSApp.setActivationPolicy(.regular)
         lastTerminalPID = visibleWindows().first(where: { isTerminal(pid: $0.ownerPID) })?.ownerPID
         NSWorkspace.shared.notificationCenter.addObserver(
             self,
@@ -38,6 +38,11 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         )
         installStatusItem()
         installHotKey()
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        statusItem?.button?.performClick(nil)
+        return true
     }
 
     func applicationWillTerminate(_ notification: Notification) {

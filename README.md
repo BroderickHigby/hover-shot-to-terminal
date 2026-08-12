@@ -1,8 +1,10 @@
 # HoverShot
 
-HoverShot is a tiny, local-only macOS menu-bar app that captures the visible
-window beneath your pointer and pastes the result into the terminal you used
-most recently.
+<img src="support/HoverShot-logo.png" alt="HoverShot logo" width="128">
+
+HoverShot is a tiny, local-only macOS app with a Dock icon and menu-bar control.
+It captures the visible window beneath your pointer and pastes the result into
+the terminal you used most recently.
 
 Press **Control-Option-S**. HoverShot then:
 

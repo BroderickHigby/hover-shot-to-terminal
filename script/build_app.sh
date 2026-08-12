@@ -50,6 +50,7 @@ DIST_DIR="$ROOT_DIR/dist"
 APP_BUNDLE="$DIST_DIR/$APP_NAME.app"
 APP_CONTENTS="$APP_BUNDLE/Contents"
 APP_MACOS="$APP_CONTENTS/MacOS"
+APP_RESOURCES="$APP_CONTENTS/Resources"
 APP_BINARY="$APP_MACOS/$APP_NAME"
 INFO_PLIST="$APP_CONTENTS/Info.plist"
 SWIFT_BIN="$(/usr/bin/xcrun --find swift)"
@@ -80,9 +81,10 @@ else
 fi
 
 rm -rf "$APP_BUNDLE"
-mkdir -p "$APP_MACOS"
+mkdir -p "$APP_MACOS" "$APP_RESOURCES"
 cp "$BUILD_BINARY" "$APP_BINARY"
 cp "$ROOT_DIR/support/Info.plist" "$INFO_PLIST"
+cp "$ROOT_DIR/support/HoverShot.icns" "$APP_RESOURCES/HoverShot.icns"
 chmod 755 "$APP_BINARY"
 
 /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $BUNDLE_ID" "$INFO_PLIST"
@@ -91,6 +93,8 @@ chmod 755 "$APP_BINARY"
 
 if [[ "$SIGNING_IDENTITY" == "-" ]]; then
   /usr/bin/codesign --force --options runtime --sign - --identifier "$BUNDLE_ID" "$APP_BUNDLE"
+elif [[ "$SIGNING_IDENTITY" == "Apple Development:"* ]]; then
+  /usr/bin/codesign --force --options runtime --sign "$SIGNING_IDENTITY" --identifier "$BUNDLE_ID" "$APP_BUNDLE"
 else
   /usr/bin/codesign --force --options runtime --timestamp --sign "$SIGNING_IDENTITY" --identifier "$BUNDLE_ID" "$APP_BUNDLE"
 fi
