@@ -6,7 +6,7 @@ HoverShot is a tiny, local-only macOS app with a Dock icon and menu-bar control.
 It captures the visible window beneath your pointer and pastes the result into
 the terminal you used most recently.
 
-Press **Control-Option-S**. HoverShot then:
+Press **Control-Shift-A**. HoverShot then:
 
 1. captures the window beneath the pointer;
 2. saves a private PNG in `~/Pictures/HoverShot/`;
@@ -51,7 +51,7 @@ or cloud service. See [PRIVACY.md](PRIVACY.md).
 ## Usage
 
 - Move the pointer over the window to capture.
-- Press **Control-Option-S**.
+- Press **Control-Shift-A**.
 - Use the camera icon in the menu bar to capture manually, open the screenshot
   folder, or quit.
 

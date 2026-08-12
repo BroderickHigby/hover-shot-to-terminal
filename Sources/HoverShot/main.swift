@@ -150,7 +150,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         let capture = NSMenuItem(title: "Capture Window Under Pointer", action: #selector(captureFromMenu), keyEquivalent: "")
         capture.target = self
         menu.addItem(capture)
-        menu.addItem(NSMenuItem(title: "Hotkey: Control-Option-S", action: nil, keyEquivalent: ""))
+        menu.addItem(NSMenuItem(title: "Hotkey: Control-Shift-A", action: nil, keyEquivalent: ""))
         menu.addItem(.separator())
 
         let permissions = NSMenuItem(title: "Request Permissions…", action: #selector(requestPermissionsFromMenu), keyEquivalent: "")
@@ -191,9 +191,9 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         )
 
         let identifier = EventHotKeyID(signature: hotKeySignature, id: hotKeyIdentifier)
-        let modifiers = UInt32(controlKey | optionKey)
+        let modifiers = UInt32(controlKey | shiftKey)
         let result = RegisterEventHotKey(
-            UInt32(kVK_ANSI_S),
+            UInt32(kVK_ANSI_A),
             modifiers,
             identifier,
             GetApplicationEventTarget(),
@@ -201,7 +201,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
             &hotKeyRef
         )
         if result != noErr {
-            showAlert(title: "Hotkey unavailable", message: "Control-Option-S is already in use by another app.")
+            showAlert(title: "Hotkey unavailable", message: "Control-Shift-A is already in use by another app.")
         }
     }
 
