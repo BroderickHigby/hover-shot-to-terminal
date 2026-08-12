@@ -1,0 +1,401 @@
+import AppKit
+import ApplicationServices
+import Carbon
+import Darwin
+import HoverShotCore
+
+private let hotKeySignature: OSType = 0x48534854 // H S H T
+private let hotKeyIdentifier: UInt32 = 1
+
+private struct WindowCandidate {
+    let id: CGWindowID
+    let ownerPID: pid_t
+    let bounds: CGRect
+}
+
+private struct ClipboardPayload {
+    let image: NSImage
+    let path: String
+}
+
+private final class AppDelegate: NSObject, NSApplicationDelegate {
+    private var statusItem: NSStatusItem?
+    private var hotKeyRef: EventHotKeyRef?
+    private var hotKeyHandlerRef: EventHandlerRef?
+    private var lastTerminalPID: pid_t?
+    private var isCaptureInProgress = false
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.setActivationPolicy(.accessory)
+        lastTerminalPID = visibleWindows().first(where: { isTerminal(pid: $0.ownerPID) })?.ownerPID
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self,
+            selector: #selector(applicationActivated(_:)),
+            name: NSWorkspace.didActivateApplicationNotification,
+            object: nil
+        )
+        installStatusItem()
+        installHotKey()
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        if let hotKeyRef {
+            UnregisterEventHotKey(hotKeyRef)
+        }
+        if let hotKeyHandlerRef {
+            RemoveEventHandler(hotKeyHandlerRef)
+        }
+    }
+
+    @objc private func captureFromMenu() {
+        captureAndPaste()
+    }
+
+    @objc private func openScreenshotFolder() {
+        do {
+            NSWorkspace.shared.open(try secureScreenshotDirectory())
+        } catch {
+            showAlert(title: "Screenshot folder unavailable", message: error.localizedDescription)
+        }
+    }
+
+    @objc private func quit() {
+        NSApp.terminate(nil)
+    }
+
+    @objc private func applicationActivated(_ notification: Notification) {
+        guard
+            let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+            TerminalRecognition.matches(bundleIdentifier: app.bundleIdentifier)
+        else {
+            return
+        }
+        lastTerminalPID = app.processIdentifier
+    }
+
+    fileprivate func captureAndPaste() {
+        guard !isCaptureInProgress else { return }
+        isCaptureInProgress = true
+
+        guard AXIsProcessTrusted() else {
+            AXIsProcessTrustedWithOptions([
+                kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true
+            ] as CFDictionary)
+            flashStatus(success: false)
+            isCaptureInProgress = false
+            return
+        }
+
+        guard ensureScreenCapturePermission() else {
+            flashStatus(success: false)
+            isCaptureInProgress = false
+            return
+        }
+
+        performCaptureAndPaste()
+    }
+
+    private func performCaptureAndPaste() {
+        let windows = visibleWindows()
+        guard let source = windowUnderPointer(in: windows) else {
+            showAlert(title: "No window found", message: "Move the pointer over the page or window you want to capture.")
+            isCaptureInProgress = false
+            return
+        }
+
+        guard let terminalPID = lastTerminalPID
+            ?? windows.first(where: { isTerminal(pid: $0.ownerPID) })?.ownerPID
+        else {
+            showAlert(title: "No terminal found", message: "Open Warp or iTerm, then try again.")
+            isCaptureInProgress = false
+            return
+        }
+
+        do {
+            let destination = nextScreenshotURL(in: try secureScreenshotDirectory())
+            try capture(windowID: source.id, to: destination)
+            let payload = try prepareClipboardPayload(with: destination)
+            try activateAndPaste(intoPID: terminalPID, payload: payload)
+        } catch {
+            isCaptureInProgress = false
+            flashStatus(success: false)
+            showAlert(
+                title: "HoverShot failed",
+                message: error.localizedDescription
+            )
+        }
+    }
+
+    private func installStatusItem() {
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        item.button?.image = NSImage(systemSymbolName: "camera.viewfinder", accessibilityDescription: "HoverShot")
+
+        let menu = NSMenu()
+        let capture = NSMenuItem(title: "Capture Window Under Pointer", action: #selector(captureFromMenu), keyEquivalent: "")
+        capture.target = self
+        menu.addItem(capture)
+        menu.addItem(NSMenuItem(title: "Hotkey: Control-Option-S", action: nil, keyEquivalent: ""))
+        menu.addItem(.separator())
+
+        let folder = NSMenuItem(title: "Open Screenshot Folder", action: #selector(openScreenshotFolder), keyEquivalent: "")
+        folder.target = self
+        menu.addItem(folder)
+        menu.addItem(.separator())
+
+        let quit = NSMenuItem(title: "Quit HoverShot", action: #selector(quit), keyEquivalent: "q")
+        quit.target = self
+        menu.addItem(quit)
+
+        item.menu = menu
+        statusItem = item
+    }
+
+    private func installHotKey() {
+        var eventType = EventTypeSpec(
+            eventClass: OSType(kEventClassKeyboard),
+            eventKind: UInt32(kEventHotKeyPressed)
+        )
+        let pointer = Unmanaged.passUnretained(self).toOpaque()
+        InstallEventHandler(
+            GetApplicationEventTarget(),
+            { _, _, userData in
+                guard let userData else { return OSStatus(eventNotHandledErr) }
+                let delegate = Unmanaged<AppDelegate>.fromOpaque(userData).takeUnretainedValue()
+                delegate.captureAndPaste()
+                return noErr
+            },
+            1,
+            &eventType,
+            pointer,
+            &hotKeyHandlerRef
+        )
+
+        let identifier = EventHotKeyID(signature: hotKeySignature, id: hotKeyIdentifier)
+        let modifiers = UInt32(controlKey | optionKey)
+        let result = RegisterEventHotKey(
+            UInt32(kVK_ANSI_S),
+            modifiers,
+            identifier,
+            GetApplicationEventTarget(),
+            0,
+            &hotKeyRef
+        )
+        if result != noErr {
+            showAlert(title: "Hotkey unavailable", message: "Control-Option-S is already in use by another app.")
+        }
+    }
+
+    private func ensureScreenCapturePermission() -> Bool {
+        if CGPreflightScreenCaptureAccess() {
+            return true
+        }
+        return CGRequestScreenCaptureAccess()
+    }
+
+    private func isTerminal(pid: pid_t) -> Bool {
+        let app = NSRunningApplication(processIdentifier: pid)
+        return TerminalRecognition.matches(bundleIdentifier: app?.bundleIdentifier)
+    }
+
+    private func visibleWindows() -> [WindowCandidate] {
+        guard let raw = CGWindowListCopyWindowInfo(
+            [.optionOnScreenOnly, .excludeDesktopElements],
+            kCGNullWindowID
+        ) as? [[String: Any]] else {
+            return []
+        }
+
+        return raw.compactMap { info in
+            guard
+                let layer = info[kCGWindowLayer as String] as? Int,
+                layer == 0,
+                let number = info[kCGWindowNumber as String] as? UInt32,
+                let pid = info[kCGWindowOwnerPID as String] as? Int,
+                let boundsDictionary = info[kCGWindowBounds as String] as? NSDictionary,
+                let bounds = CGRect(dictionaryRepresentation: boundsDictionary as CFDictionary),
+                bounds.width > 50,
+                bounds.height > 50,
+                pid != ProcessInfo.processInfo.processIdentifier
+            else {
+                return nil
+            }
+            return WindowCandidate(id: number, ownerPID: pid_t(pid), bounds: bounds)
+        }
+    }
+
+    private func windowUnderPointer(in windows: [WindowCandidate]) -> WindowCandidate? {
+        guard let point = CGEvent(source: nil)?.location else { return nil }
+        return windows.first(where: { $0.bounds.contains(point) })
+    }
+
+    private func screenshotDirectory() -> URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Pictures", isDirectory: true)
+            .appendingPathComponent("HoverShot", isDirectory: true)
+    }
+
+    private func secureScreenshotDirectory() throws -> URL {
+        let directory = screenshotDirectory()
+        try FileManager.default.createDirectory(
+            at: directory,
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700]
+        )
+
+        var info = stat()
+        guard lstat(directory.path, &info) == 0 else {
+            throw NSError(
+                domain: "HoverShot",
+                code: 5,
+                userInfo: [NSLocalizedDescriptionKey: "The screenshot folder could not be inspected."]
+            )
+        }
+        guard (info.st_mode & S_IFMT) == S_IFDIR, info.st_uid == getuid() else {
+            throw NSError(
+                domain: "HoverShot",
+                code: 6,
+                userInfo: [NSLocalizedDescriptionKey: "~/Pictures/HoverShot must be a real folder owned by your user account, not a symbolic link."]
+            )
+        }
+        guard chmod(directory.path, 0o700) == 0 else {
+            throw NSError(
+                domain: "HoverShot",
+                code: 7,
+                userInfo: [NSLocalizedDescriptionKey: "HoverShot could not make its screenshot folder private."]
+            )
+        }
+        return directory
+    }
+
+    private func nextScreenshotURL(in directory: URL) -> URL {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd_HH-mm-ss"
+        formatter.dateFormat = "yyyy-MM-dd_HH-mm-ss-SSS"
+        let suffix = UUID().uuidString.prefix(6).lowercased()
+        let name = "hover-shot_\(formatter.string(from: Date()))_\(suffix).png"
+        return directory.appendingPathComponent(name)
+    }
+
+    private func capture(windowID: CGWindowID, to destination: URL) throws {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+        process.arguments = ["-x", "-o", "-l", String(windowID), destination.path]
+        try process.run()
+        process.waitUntilExit()
+        guard process.terminationStatus == 0, FileManager.default.fileExists(atPath: destination.path) else {
+            throw NSError(
+                domain: "HoverShot",
+                code: 1,
+                userInfo: [NSLocalizedDescriptionKey: "macOS could not capture the selected window."]
+            )
+        }
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: destination.path)
+    }
+
+    private func prepareClipboardPayload(with imageURL: URL) throws -> ClipboardPayload {
+        guard let image = NSImage(contentsOf: imageURL) else {
+            throw NSError(
+                domain: "HoverShot",
+                code: 2,
+                userInfo: [NSLocalizedDescriptionKey: "The captured PNG could not be loaded."]
+            )
+        }
+        return ClipboardPayload(image: image, path: ShellQuoting.singleQuote(imageURL.path))
+    }
+
+    private func writeClipboard(_ payload: ClipboardPayload) throws -> Int {
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        guard pasteboard.writeObjects([payload.image]) else {
+            throw NSError(
+                domain: "HoverShot",
+                code: 4,
+                userInfo: [NSLocalizedDescriptionKey: "The captured image could not be placed on the clipboard."]
+            )
+        }
+        guard pasteboard.setString(payload.path, forType: .string) else {
+            throw NSError(
+                domain: "HoverShot",
+                code: 8,
+                userInfo: [NSLocalizedDescriptionKey: "The screenshot path could not be placed on the clipboard."]
+            )
+        }
+        return pasteboard.changeCount
+    }
+
+    private func activateAndPaste(intoPID terminalPID: pid_t, payload: ClipboardPayload) throws {
+        guard let app = NSRunningApplication(processIdentifier: terminalPID) else {
+            throw NSError(
+                domain: "HoverShot",
+                code: 3,
+                userInfo: [NSLocalizedDescriptionKey: "The terminal closed before the screenshot could be pasted."]
+            )
+        }
+        app.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+            guard
+                let current = NSRunningApplication(processIdentifier: terminalPID),
+                TerminalRecognition.matches(bundleIdentifier: current.bundleIdentifier),
+                NSWorkspace.shared.frontmostApplication?.processIdentifier == terminalPID
+            else {
+                self.isCaptureInProgress = false
+                self.flashStatus(success: false)
+                return
+            }
+
+            do {
+                let changeCount = try self.writeClipboard(payload)
+                let source = CGEventSource(stateID: .hidSystemState)
+                let keyDown = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: true)
+                let keyUp = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: false)
+                keyDown?.flags = .maskCommand
+                keyUp?.flags = .maskCommand
+                guard NSPasteboard.general.changeCount == changeCount else {
+                    self.isCaptureInProgress = false
+                    self.flashStatus(success: false)
+                    return
+                }
+                keyDown?.postToPid(terminalPID)
+                keyUp?.postToPid(terminalPID)
+                self.flashStatus(success: true)
+
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                    let pasteboard = NSPasteboard.general
+                    if pasteboard.changeCount == changeCount {
+                        pasteboard.clearContents()
+                    }
+                    self.isCaptureInProgress = false
+                }
+            } catch {
+                self.isCaptureInProgress = false
+                self.flashStatus(success: false)
+                self.showAlert(title: "HoverShot failed", message: error.localizedDescription)
+            }
+        }
+    }
+
+    private func flashStatus(success: Bool) {
+        let original = "camera.viewfinder"
+        let temporary = success ? "checkmark.circle.fill" : "exclamationmark.triangle.fill"
+        statusItem?.button?.image = NSImage(systemSymbolName: temporary, accessibilityDescription: nil)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+            self?.statusItem?.button?.image = NSImage(systemSymbolName: original, accessibilityDescription: "HoverShot")
+        }
+    }
+
+    private func showAlert(title: String, message: String) {
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = message
+        alert.alertStyle = .warning
+        alert.runModal()
+    }
+}
+
+private let application = NSApplication.shared
+private let delegate = AppDelegate()
+application.delegate = delegate
+application.run()
