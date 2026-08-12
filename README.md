@@ -45,8 +45,10 @@ Press the hotkey again after granting each permission. HoverShot asks for each
 permission only once; use **Request Permissions…** in its menu if you need to
 open the prompt again. If you add HoverShot manually under **Screen & System
 Audio Recording**, choose the installed app at `~/Applications/HoverShot.app`,
-not this source-code folder. HoverShot has no network client, analytics, updater,
-or cloud service. See [PRIVACY.md](PRIVACY.md).
+not this source-code folder, then quit and reopen HoverShot. If screen capture is
+still blocked, HoverShot shows a permission explanation instead of failing
+silently. HoverShot has no network client, analytics, updater, or cloud service.
+See [PRIVACY.md](PRIVACY.md).
 
 ## Usage
 

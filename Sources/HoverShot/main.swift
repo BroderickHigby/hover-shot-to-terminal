@@ -212,6 +212,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         guard !UserDefaults.standard.bool(forKey: screenCapturePromptedKey) else {
+            showScreenCapturePermissionHelp()
             return false
         }
 
@@ -219,8 +220,32 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         let granted = CGRequestScreenCaptureAccess()
         if granted {
             UserDefaults.standard.set(false, forKey: screenCapturePromptedKey)
+        } else {
+            showScreenCapturePermissionHelp()
         }
         return granted
+    }
+
+    private func showScreenCapturePermissionHelp() {
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.messageText = "Screen Recording is off for HoverShot"
+        alert.informativeText = "Safari is supported, but macOS blocked the screenshot before HoverShot could capture it. Turn on HoverShot under Screen & System Audio Recording, then quit and reopen HoverShot."
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: "Open Settings")
+        alert.addButton(withTitle: "Show HoverShot")
+        alert.addButton(withTitle: "Cancel")
+
+        switch alert.runModal() {
+        case .alertFirstButtonReturn:
+            if let settingsURL = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
+                NSWorkspace.shared.open(settingsURL)
+            }
+        case .alertSecondButtonReturn:
+            NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
+        default:
+            break
+        }
     }
 
     private func ensureAccessibilityPermission() -> Bool {
