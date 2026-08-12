@@ -29,7 +29,12 @@ APP_NAME="HoverShot"
 BUNDLE_ID="com.github.BroderickHigby.HoverShot"
 VERSION="${HOVERSHOT_VERSION:-0.1.0}"
 BUILD_NUMBER="${HOVERSHOT_BUILD_NUMBER:-1}"
-SIGNING_IDENTITY="${HOVERSHOT_SIGNING_IDENTITY:--}"
+if [[ -n "${HOVERSHOT_SIGNING_IDENTITY:-}" ]]; then
+  SIGNING_IDENTITY="$HOVERSHOT_SIGNING_IDENTITY"
+else
+  SIGNING_IDENTITY="$(/usr/bin/git -C "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)" config --local --get hovershot.signingIdentity 2>/dev/null || true)"
+  SIGNING_IDENTITY="${SIGNING_IDENTITY:--}"
+fi
 
 if [[ ! "$VERSION" =~ ^[0-9]+(\.[0-9]+){1,2}([.-][A-Za-z0-9]+)*$ ]]; then
   echo "HOVERSHOT_VERSION must be a release-style version such as 0.1.0." >&2

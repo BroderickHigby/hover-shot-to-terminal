@@ -11,6 +11,7 @@ INSTALLED_APP="${HOVERSHOT_INSTALL_DIR:-$HOME/Applications}/$APP_NAME.app"
 /usr/bin/pkill -x "$APP_NAME" >/dev/null 2>&1 || true
 "$ROOT_DIR/script/build_app.sh" --debug
 "$ROOT_DIR/script/install_bundle.sh" "$ROOT_DIR/dist/$APP_NAME.app" >/dev/null
+/bin/rm -rf "$ROOT_DIR/dist/$APP_NAME.app"
 
 open_app() {
   /usr/bin/open -n "$INSTALLED_APP"

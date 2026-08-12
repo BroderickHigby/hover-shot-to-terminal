@@ -19,6 +19,7 @@ private struct ClipboardPayload {
 }
 
 private final class AppDelegate: NSObject, NSApplicationDelegate {
+    private let accessibilityPromptedKey = "hasRequestedAccessibilityPermission"
     private var statusItem: NSStatusItem?
     private var hotKeyRef: EventHotKeyRef?
     private var hotKeyHandlerRef: EventHandlerRef?
@@ -63,6 +64,17 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.terminate(nil)
     }
 
+    @objc private func requestPermissionsFromMenu() {
+        UserDefaults.standard.set(false, forKey: accessibilityPromptedKey)
+        if !ensureAccessibilityPermission() {
+            flashStatus(success: false)
+            return
+        }
+        if !ensureScreenCapturePermission() {
+            flashStatus(success: false)
+        }
+    }
+
     @objc private func applicationActivated(_ notification: Notification) {
         guard
             let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
@@ -77,10 +89,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         guard !isCaptureInProgress else { return }
         isCaptureInProgress = true
 
-        guard AXIsProcessTrusted() else {
-            AXIsProcessTrustedWithOptions([
-                kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true
-            ] as CFDictionary)
+        guard ensureAccessibilityPermission() else {
             flashStatus(success: false)
             isCaptureInProgress = false
             return
@@ -137,6 +146,10 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(NSMenuItem(title: "Hotkey: Control-Option-S", action: nil, keyEquivalent: ""))
         menu.addItem(.separator())
 
+        let permissions = NSMenuItem(title: "Request Permissions…", action: #selector(requestPermissionsFromMenu), keyEquivalent: "")
+        permissions.target = self
+        menu.addItem(permissions)
+
         let folder = NSMenuItem(title: "Open Screenshot Folder", action: #selector(openScreenshotFolder), keyEquivalent: "")
         folder.target = self
         menu.addItem(folder)
@@ -190,6 +203,23 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
             return true
         }
         return CGRequestScreenCaptureAccess()
+    }
+
+    private func ensureAccessibilityPermission() -> Bool {
+        if AXIsProcessTrusted() {
+            UserDefaults.standard.set(false, forKey: accessibilityPromptedKey)
+            return true
+        }
+
+        guard !UserDefaults.standard.bool(forKey: accessibilityPromptedKey) else {
+            return false
+        }
+
+        UserDefaults.standard.set(true, forKey: accessibilityPromptedKey)
+        AXIsProcessTrustedWithOptions([
+            kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true
+        ] as CFDictionary)
+        return false
     }
 
     private func isTerminal(pid: pid_t) -> Bool {

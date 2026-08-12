@@ -10,6 +10,7 @@ INSTALLED_APP="$INSTALL_DIR/$APP_NAME.app"
 
 "$ROOT_DIR/script/build_app.sh" --release --universal
 "$ROOT_DIR/script/install_bundle.sh" "$ROOT_DIR/dist/$APP_NAME.app" >/dev/null
+/bin/rm -rf "$ROOT_DIR/dist/$APP_NAME.app"
 /usr/bin/open -n "$INSTALLED_APP"
 
 echo "Installed and launched $INSTALLED_APP"

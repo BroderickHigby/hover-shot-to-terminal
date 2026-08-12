@@ -39,4 +39,7 @@ fi
 /bin/rm -rf "$INSTALLED_APP"
 /usr/bin/ditto "$SOURCE_APP" "$INSTALLED_APP"
 /usr/bin/codesign --verify --deep --strict "$INSTALLED_APP"
+LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+"$LSREGISTER" -u "$SOURCE_APP" >/dev/null 2>&1 || true
+"$LSREGISTER" -f "$INSTALLED_APP"
 echo "$INSTALLED_APP"

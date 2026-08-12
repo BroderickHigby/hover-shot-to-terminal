@@ -39,8 +39,10 @@ On first use, macOS asks for:
 - **Accessibility**, solely to deliver Command-V to the selected terminal;
 - **Screen & System Audio Recording**, solely to capture the selected window.
 
-Press the hotkey again after granting each permission. HoverShot has no network
-client, analytics, updater, or cloud service. See [PRIVACY.md](PRIVACY.md).
+Press the hotkey again after granting each permission. HoverShot asks for each
+permission only once; use **Request Permissions…** in its menu if you need to
+open the prompt again. HoverShot has no network client, analytics, updater, or
+cloud service. See [PRIVACY.md](PRIVACY.md).
 
 ## Usage
 
@@ -75,6 +77,13 @@ identity by supplying their own certificate:
 
 ```sh
 HOVERSHOT_SIGNING_IDENTITY="Apple Development: Your Name (TEAMID)" make install
+```
+
+To reuse that identity automatically for future builds in this checkout:
+
+```sh
+git config --local hovershot.signingIdentity \
+  "Apple Development: Your Name (TEAMID)"
 ```
 
 Distribution signing and notarization are documented in
