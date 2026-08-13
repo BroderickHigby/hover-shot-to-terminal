@@ -3,9 +3,14 @@ import ApplicationServices
 import Carbon
 import Darwin
 import HoverShotCore
+import OSLog
 
 private let hotKeySignature: OSType = 0x48534854 // H S H T
 private let hotKeyIdentifier: UInt32 = 1
+private let logger = Logger(
+    subsystem: "com.github.BroderickHigby.HoverShot",
+    category: "Capture"
+)
 
 private struct WindowCandidate {
     let id: CGWindowID
@@ -21,7 +26,10 @@ private struct ClipboardPayload {
 private final class AppDelegate: NSObject, NSApplicationDelegate {
     private let accessibilityPromptedKey = "hasRequestedAccessibilityPermission"
     private let screenCapturePromptedKey = "hasRequestedScreenCapturePermission"
+    private let onboardingShownKey = "hasShownOnboardingV1"
     private var statusItem: NSStatusItem?
+    private var lastResultItem: NSMenuItem?
+    private var onboardingController: OnboardingWindowController?
     private var hotKeyRef: EventHotKeyRef?
     private var hotKeyHandlerRef: EventHandlerRef?
     private var lastTerminalPID: pid_t?
@@ -38,6 +46,12 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         )
         installStatusItem()
         installHotKey()
+        logger.info("HoverShot launched")
+        if !UserDefaults.standard.bool(forKey: onboardingShownKey) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+                self?.showOnboarding()
+            }
+        }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -82,7 +96,35 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    @objc private func showOnboarding() {
+        if onboardingController == nil {
+            onboardingController = OnboardingWindowController(
+                accessibilityGranted: { AXIsProcessTrusted() },
+                screenCaptureGranted: { CGPreflightScreenCaptureAccess() },
+                requestAccessibility: { [weak self] in self?.requestAccessibilityForOnboarding() },
+                requestScreenCapture: { [weak self] in self?.requestScreenCaptureForOnboarding() },
+                runTest: { [weak self] in self?.captureAndPaste() },
+                dismiss: { [weak self] in
+                    guard let self else { return }
+                    UserDefaults.standard.set(true, forKey: self.onboardingShownKey)
+                }
+            )
+        }
+        onboardingController?.present()
+    }
+
+    private func requestAccessibilityForOnboarding() {
+        AXIsProcessTrustedWithOptions([
+            kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true
+        ] as CFDictionary)
+    }
+
+    private func requestScreenCaptureForOnboarding() {
+        CGRequestScreenCaptureAccess()
+    }
+
     @objc private func applicationActivated(_ notification: Notification) {
+        onboardingController?.refresh()
         guard
             let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
             TerminalRecognition.matches(bundleIdentifier: app.bundleIdentifier)
@@ -93,16 +135,26 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     fileprivate func captureAndPaste() {
-        guard !isCaptureInProgress else { return }
+        guard !isCaptureInProgress else {
+            updateLastResult("Capture already in progress")
+            logger.info("Capture ignored because one is already in progress")
+            return
+        }
         isCaptureInProgress = true
+        updateLastResult("Capture started…")
+        logger.info("Capture requested")
 
         guard ensureAccessibilityPermission() else {
+            updateLastResult("Blocked: Accessibility permission")
+            logger.error("Capture blocked by Accessibility permission")
             flashStatus(success: false)
             isCaptureInProgress = false
             return
         }
 
         guard ensureScreenCapturePermission() else {
+            updateLastResult("Blocked: Screen Recording permission")
+            logger.error("Capture blocked by Screen Recording permission")
             flashStatus(success: false)
             isCaptureInProgress = false
             return
@@ -114,6 +166,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
     private func performCaptureAndPaste() {
         let windows = visibleWindows()
         guard let source = windowUnderPointer(in: windows) else {
+            updateLastResult("Failed: no window under pointer")
+            logger.error("No window found under pointer")
             showAlert(title: "No window found", message: "Move the pointer over the page or window you want to capture.")
             isCaptureInProgress = false
             return
@@ -122,6 +176,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let terminalPID = lastTerminalPID
             ?? windows.first(where: { isTerminal(pid: $0.ownerPID) })?.ownerPID
         else {
+            updateLastResult("Failed: no supported terminal found")
+            logger.error("No supported terminal found")
             showAlert(title: "No terminal found", message: "Open Warp or iTerm, then try again.")
             isCaptureInProgress = false
             return
@@ -130,9 +186,13 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         do {
             let destination = nextScreenshotURL(in: try secureScreenshotDirectory())
             try capture(windowID: source.id, to: destination)
+            updateLastResult("Screenshot saved; opening terminal…")
+            logger.info("Screenshot captured; terminal PID: \(terminalPID, privacy: .public)")
             let payload = try prepareClipboardPayload(with: destination)
             try activateAndPaste(intoPID: terminalPID, payload: payload)
         } catch {
+            updateLastResult("Failed: \(error.localizedDescription)")
+            logger.error("Capture failed: \(error.localizedDescription, privacy: .public)")
             isCaptureInProgress = false
             flashStatus(success: false)
             showAlert(
@@ -151,11 +211,19 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         capture.target = self
         menu.addItem(capture)
         menu.addItem(NSMenuItem(title: "Hotkey: Control-Shift-A", action: nil, keyEquivalent: ""))
+        let result = NSMenuItem(title: "Last result: Ready", action: nil, keyEquivalent: "")
+        result.isEnabled = false
+        menu.addItem(result)
+        lastResultItem = result
         menu.addItem(.separator())
 
         let permissions = NSMenuItem(title: "Request Permissions…", action: #selector(requestPermissionsFromMenu), keyEquivalent: "")
         permissions.target = self
         menu.addItem(permissions)
+
+        let setup = NSMenuItem(title: "Setup & Permissions…", action: #selector(showOnboarding), keyEquivalent: "")
+        setup.target = self
+        menu.addItem(setup)
 
         let folder = NSMenuItem(title: "Open Screenshot Folder", action: #selector(openScreenshotFolder), keyEquivalent: "")
         folder.target = self
@@ -201,7 +269,11 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
             &hotKeyRef
         )
         if result != noErr {
+            updateLastResult("Hotkey unavailable (error \(result))")
+            logger.error("Global hotkey registration failed: \(result, privacy: .public)")
             showAlert(title: "Hotkey unavailable", message: "Control-Shift-A is already in use by another app.")
+        } else {
+            logger.info("Global hotkey registered")
         }
     }
 
@@ -405,7 +477,9 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
                 userInfo: [NSLocalizedDescriptionKey: "The terminal closed before the screenshot could be pasted."]
             )
         }
-        app.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])
+        requestTerminalActivation(app, pid: terminalPID)
+        updateLastResult("Waiting for terminal…")
+        logger.info("Requested terminal activation for PID \(terminalPID, privacy: .public)")
 
         waitForTerminalAndPaste(
             intoPID: terminalPID,
@@ -423,6 +497,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
             let current = NSRunningApplication(processIdentifier: terminalPID),
             TerminalRecognition.matches(bundleIdentifier: current.bundleIdentifier)
         else {
+            updateLastResult("Failed: terminal closed")
+            logger.error("Terminal closed before paste")
             isCaptureInProgress = false
             flashStatus(success: false)
             showAlert(title: "Terminal unavailable", message: "The last-used terminal closed before HoverShot could paste the screenshot.")
@@ -431,11 +507,13 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
 
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == terminalPID else {
             if DispatchTime.now() < deadline {
-                current.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])
+                requestTerminalActivation(current, pid: terminalPID)
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
                     self?.waitForTerminalAndPaste(intoPID: terminalPID, payload: payload, deadline: deadline)
                 }
             } else {
+                self.updateLastResult("Failed: terminal did not activate")
+                logger.error("Terminal activation timed out for PID \(terminalPID, privacy: .public)")
                 self.isCaptureInProgress = false
                 self.flashStatus(success: false)
                 self.showAlert(
@@ -448,32 +526,81 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
 
         do {
             let changeCount = try writeClipboard(payload)
-            let source = CGEventSource(stateID: .hidSystemState)
-            let keyDown = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: true)
-            let keyUp = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: false)
-            keyDown?.flags = .maskCommand
-            keyUp?.flags = .maskCommand
-            guard NSPasteboard.general.changeCount == changeCount else {
-                isCaptureInProgress = false
-                flashStatus(success: false)
-                return
-            }
-            keyDown?.postToPid(terminalPID)
-            keyUp?.postToPid(terminalPID)
-            flashStatus(success: true)
+            updateLastResult("Terminal ready; pasting…")
+            logger.info("Terminal frontmost; clipboard prepared")
 
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-                let pasteboard = NSPasteboard.general
-                if pasteboard.changeCount == changeCount {
-                    pasteboard.clearContents()
-                }
-                self.isCaptureInProgress = false
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                self?.deliverPaste(intoPID: terminalPID, changeCount: changeCount)
             }
         } catch {
+            updateLastResult("Failed: \(error.localizedDescription)")
+            logger.error("Clipboard preparation failed: \(error.localizedDescription, privacy: .public)")
             isCaptureInProgress = false
             flashStatus(success: false)
             showAlert(title: "HoverShot failed", message: error.localizedDescription)
         }
+    }
+
+    private func requestTerminalActivation(_ app: NSRunningApplication, pid: pid_t) {
+        app.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])
+
+        let accessibilityApp = AXUIElementCreateApplication(pid)
+        let frontmostResult = AXUIElementSetAttributeValue(
+            accessibilityApp,
+            kAXFrontmostAttribute as CFString,
+            kCFBooleanTrue
+        )
+
+        var focusedWindow: CFTypeRef?
+        let windowResult = AXUIElementCopyAttributeValue(
+            accessibilityApp,
+            kAXFocusedWindowAttribute as CFString,
+            &focusedWindow
+        )
+        if windowResult == .success, let focusedWindow {
+            let window = unsafeBitCast(focusedWindow, to: AXUIElement.self)
+            AXUIElementSetAttributeValue(window, kAXMainAttribute as CFString, kCFBooleanTrue)
+            AXUIElementSetAttributeValue(window, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+            AXUIElementPerformAction(window, kAXRaiseAction as CFString)
+        }
+
+        logger.debug(
+            "Accessibility activation requested; frontmost result: \(frontmostResult.rawValue, privacy: .public), window result: \(windowResult.rawValue, privacy: .public)"
+        )
+    }
+
+    private func deliverPaste(intoPID terminalPID: pid_t, changeCount: Int) {
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == terminalPID else {
+            isCaptureInProgress = false
+            updateLastResult("Failed: terminal lost focus; screenshot remains copied")
+            logger.error("Terminal lost focus before paste delivery")
+            flashStatus(success: false)
+            return
+        }
+        guard NSPasteboard.general.changeCount == changeCount else {
+            isCaptureInProgress = false
+            updateLastResult("Failed: clipboard changed before paste")
+            logger.error("Clipboard changed before paste delivery")
+            flashStatus(success: false)
+            return
+        }
+
+        let source = CGEventSource(stateID: .hidSystemState)
+        let keyDown = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: true)
+        let keyUp = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: false)
+        keyDown?.flags = .maskCommand
+        keyUp?.flags = .maskCommand
+        keyDown?.post(tap: .cghidEventTap)
+        keyUp?.post(tap: .cghidEventTap)
+
+        isCaptureInProgress = false
+        updateLastResult("Pasted; screenshot remains on clipboard")
+        logger.info("Paste shortcut delivered to terminal PID \(terminalPID, privacy: .public)")
+        flashStatus(success: true)
+    }
+
+    private func updateLastResult(_ message: String) {
+        lastResultItem?.title = "Last result: \(message)"
     }
 
     private func flashStatus(success: Bool) {

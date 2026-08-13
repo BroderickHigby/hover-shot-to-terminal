@@ -25,7 +25,22 @@ Ghostty, and WezTerm.
 
 ## Install
 
-The safest current installation method builds HoverShot locally:
+### Quick install
+
+Download [`script/bootstrap.sh`](script/bootstrap.sh), inspect it, then run:
+
+```sh
+bash ~/Downloads/bootstrap.sh
+```
+
+The installer checks for Apple's free Command Line Tools, downloads the public
+source into a temporary folder, builds a universal Intel + Apple Silicon app,
+installs it at `~/Applications/HoverShot.app`, and opens the setup guide. It does
+not require an administrator password.
+
+### Install from a clone
+
+Developers can build directly from the repository:
 
 ```sh
 git clone https://github.com/BroderickHigby/hover-shot-to-terminal.git
@@ -33,8 +48,16 @@ cd hover-shot-to-terminal
 make install
 ```
 
-This produces a universal application and installs it at
-`~/Applications/HoverShot.app`. No administrator password is required.
+### First launch
+
+HoverShot opens a one-minute setup window that:
+
+1. checks Accessibility and takes you to the correct permission;
+2. checks Screen Recording and explains when to reopen the app; and
+3. runs a real test capture into your last-used terminal.
+
+The guide appears once and is always available from **Setup & Permissions…** in
+the HoverShot menu.
 
 On first use, macOS asks for:
 
@@ -56,6 +79,12 @@ See [PRIVACY.md](PRIVACY.md).
 - Press **Control-Shift-A**.
 - Use the camera icon in the menu bar to capture manually, open the screenshot
   folder, or quit.
+- Open the HoverShot menu to see the last completed capture stage. The captured
+  image and its quoted path remain on the clipboard after automatic paste, so
+  Command-V is always available as a fallback.
+
+If capture or paste does not complete, see
+[Troubleshooting](docs/TROUBLESHOOTING.md).
 
 The terminal must have been activated at least once since HoverShot launched.
 Pasting never sends Return, so HoverShot cannot execute a shell command by itself.
